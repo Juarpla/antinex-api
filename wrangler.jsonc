@@ -1,0 +1,21 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "antinex-api",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-06-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "vars": { "AGNES_DAILY_LIMIT": "100" },
+  "ratelimits": [
+    {
+      "name": "PER_CLIENT",
+      "namespace_id": "5707351",
+      "simple": { "limit": 6, "period": 60 },
+    },
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "BUDGET", "class_name": "AgnesBudget" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AgnesBudget"] }],
+}
