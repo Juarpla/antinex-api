@@ -29,7 +29,7 @@ El despliegue de referencia atiende `POST https://antinex-api.juarpla.workers.de
 
 - Un [límite por ubicación](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) permite aproximadamente seis intentos por IP y minuto. Las redes compartidas pueden agrupar a varias personas.
 - Un único [Durable Object con SQLite](https://developers.cloudflare.com/durable-objects/platform/pricing/) reserva cada intento antes de llamar al proveedor. El registro persistente contiene únicamente día, minuto y dos contadores. El máximo inicial de la beta es de 100 intentos por día UTC, 60 por minuto y cuatro llamadas simultáneas. Modificar `AGNES_DAILY_LIMIT` en `wrangler.jsonc` para cambiar el tope diario. Un valor cero bloquea las consultas.
-- Sin secreto el Worker devuelve 503 para una consulta válida. No hay autenticación por instalación. Cualquiera podría agotar la cuota si se activa la clave. Antes de activarla para usuarios reales, habilitar control de acceso, confirmar las condiciones de privacidad y fijar un presupuesto en el proveedor. Los [límites de Cloudflare](https://developers.cloudflare.com/workers/platform/pricing/) y la facturación de Agnes son independientes.
+- El acceso remoto está restringido a pruebas de operador. El Worker valida el formato y exige un token de operador independiente antes de llamar al proveedor. Si falta el hash de acceso o se desactiva el proveedor, las consultas autorizadas fallan con 503. Las consultas válidas sin autorización reciben 401 cuando está configurado el control de acceso. Antes de distribuir la función en móviles, habilitar autenticación por instalación y confirmar las condiciones de privacidad y facturación. Los [límites de Cloudflare](https://developers.cloudflare.com/workers/platform/pricing/) y la facturación de Agnes son independientes.
 
 ### Despliegue manual
 
@@ -42,17 +42,17 @@ npx wrangler whoami
 npm run deploy
 ```
 
-El despliegue publica el código local. Subir un commit a GitHub no actualiza el Worker automáticamente. Para comprobar el servicio sin activar Agnes, ejecutar la llamada siguiente mientras falte la clave. Con una clave activa esta llamada consume un intento.
+El despliegue publica el código local. Subir un commit a GitHub no actualiza el Worker automáticamente. Para probar desde la máquina autorizada, ejecutar el siguiente comando con Node 24. Envía solo las tres etiquetas sintéticas de la muestra HTTP y consume un intento real si el servicio está activo.
 
 ```sh
-curl -i --max-time 12 -H 'Content-Type: application/json' \
-  --data '{"category":"link","signal":"unencrypted","quality":"structure"}' \
-  https://antinex-api.juarpla.workers.dev/v1/case-review
+node scripts/check-review.ts
 ```
 
-### Activación y rotación
+### Secretos y rotación
 
-Con la cuenta correcta de Cloudflare, ejecutar `npx wrangler secret put AGNES_API_KEY` desde la raíz de esta API e introducir el valor en el diálogo privado de Wrangler. También se puede usar el [panel de secretos](https://developers.cloudflare.com/workers/configuration/secrets/). Mantener la clave fuera de Git, del chat, de las variables públicas del Worker y de las compilaciones móviles. Para rotar, reemplazar el secreto, probar y revocar la antigua clave. Para desactivar, usar `npx wrangler secret delete AGNES_API_KEY` y revocar la clave en el proveedor.
+- `AGNES_API_KEY` es un [secreto de Cloudflare](https://developers.cloudflare.com/workers/configuration/secrets/). Para rotarlo usar `npx wrangler secret put AGNES_API_KEY` e introducir el nuevo valor en el diálogo privado. Comprobar el servicio y revocar la clave anterior en Agnes. Para deshabilitar el proveedor, retirar el secreto con `npx wrangler secret delete AGNES_API_KEY`. Mantener cualquier copia local de `.env` protegida y fuera de Git.
+- El token local de operador va en `.env.review`, con permisos 0600, bajo el nombre `ANTINEX_REVIEW_TOKEN`. Para rotarlo, generar 32 bytes aleatorios con un generador seguro y escribirlos en hexadecimal minúsculo. Configurar `REVIEW_TOKEN_SHA256` mediante `npx wrangler secret put REVIEW_TOKEN_SHA256` con el SHA-256 en hexadecimal del texto del token sin salto de línea. El Worker recibe el token como Bearer y verifica su hash. Al actualizar el hash se invalida el token anterior.
+- No copiar ninguno de estos valores a la app, GitHub, capturas, telemetría ni mensajes. La aplicación móvil conserva su funcionamiento local y no utiliza la credencial de operador.
 
 ### Contratos y desarrollo
 

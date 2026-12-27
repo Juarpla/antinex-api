@@ -4,6 +4,7 @@ import { parseSummary } from "./case-review/contract.ts";
 
 interface Env {
   AGNES_API_KEY?: string;
+  REVIEW_TOKEN_SHA256?: string;
   AGNES_DAILY_LIMIT: string;
   PER_CLIENT: { limit(input: { key: string }): Promise<{ success: boolean }> };
   BUDGET: {
@@ -21,6 +22,17 @@ function reply(status: number, value: object = {}) {
     },
   });
 }
+// Temporary operator access only. Never embed the token in mobile builds.
+async function authorized(request: Request, expected: string) {
+  const match = /^Bearer ([a-f0-9]{64})$/.exec(
+    request.headers.get("Authorization") ?? "",
+  );
+  if (!match) return false;
+  const bytes = new TextEncoder().encode(match[1]);
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(hash, (n) => n.toString(16).padStart(2, "0")).join("") === expected;
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     try {
@@ -49,6 +61,9 @@ export default {
       }
       const summary = parseSummary(raw);
       if (!summary) return reply(400);
+      const expected = env.REVIEW_TOKEN_SHA256;
+      if (!expected || !/^[a-f0-9]{64}$/.test(expected)) return reply(503);
+      if (!(await authorized(req, expected))) return reply(401);
       if (!env.AGNES_API_KEY?.trim()) return reply(503);
       const ip = req.headers.get("CF-Connecting-IP");
       if (!ip) return reply(503);
@@ -120,7 +135,9 @@ export class AgnesBudget {
           const headers = new Headers(init?.headers);
           headers.set("CF-Connecting-IP", "0.0.0.0");
           headers.set("X-Real-IP", "0.0.0.0");
-          return fetch(url, { ...init, headers });
+          // This compatibility date supports manual redirects. The adapter
+          // rejects every non-200 response without following the Location.
+          return fetch(url, { ...init, headers, redirect: "manual" });
         });
         const answer = await review(summary, controller.signal);
         return controller.signal.aborted ? reply(504) : reply(200, answer);

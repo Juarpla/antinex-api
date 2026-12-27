@@ -1,10 +1,13 @@
 import test from "node:test";
+import { createHash, randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
 import worker, { AgnesBudget } from "../src/worker.ts";
 import cases from "../contracts/review.json" with { type: "json" };
 
 type Env = Parameters<typeof worker.fetch>[1];
-function submit(env: Env, body = JSON.stringify(cases.http)) {
+const token = randomBytes(32).toString("hex");
+const digest = createHash("sha256").update(token).digest("hex");
+function submit(env: Env, body = JSON.stringify(cases.http), bearer = token) {
   return worker.fetch(
     new Request("https://example.invalid/v1/case-review", {
       method: "POST",
@@ -13,6 +16,7 @@ function submit(env: Env, body = JSON.stringify(cases.http)) {
         "Content-Type": "application/json",
         "CF-Connecting-IP": "192.0.2.15",
         Cookie: "private-marker",
+        ...(bearer ? { Authorization: "Bearer " + bearer } : {}),
       },
     }),
     env,
@@ -41,10 +45,21 @@ test("Worker rejects extras, oversized payloads and missing key before any exter
     400,
   );
 });
+test("private beta fails closed and rejects unauthorized requests before counting or calling Agnes", async () => {
+  const env = { AGNES_API_KEY: "qa" } as Env;
+  assert.equal((await submit(env)).status, 503);
+  env.REVIEW_TOKEN_SHA256 = digest;
+  assert.equal((await submit(env, undefined, "")).status, 401);
+  assert.equal((await submit(env, undefined, "0".repeat(64))).status, 401);
+  delete env.AGNES_API_KEY;
+  assert.equal((await submit(env)).status, 503);
+});
+
 test("Worker sends only canonical data to the global quota and enforces per-client limits", async () => {
   let count = 0;
   const env: Env = {
     AGNES_API_KEY: "qa",
+    REVIEW_TOKEN_SHA256: digest,
     AGNES_DAILY_LIMIT: "2",
     PER_CLIENT: {
       async limit() {
@@ -93,6 +108,7 @@ test("durable quota reserves failures too, across instances, without storing cas
     globalThis,
     "fetch",
     async (_url: string, init: RequestInit) => {
+      assert.equal(init.redirect, "manual");
       const headers = new Headers(init.headers);
       assert.equal(headers.get("CF-Connecting-IP"), "0.0.0.0");
       assert.equal(headers.get("Authorization"), "Bearer qa");
@@ -116,7 +132,7 @@ test("durable quota reserves failures too, across instances, without storing cas
     action: "sender",
   });
   provider.mock.mockImplementationOnce(
-    async () => new Response(null, { status: 503 }),
+    async () => Response.redirect("https://example.invalid/blocked", 307),
   );
   assert.equal((await run()).status, 502);
   assert.equal((await run()).status, 429);
