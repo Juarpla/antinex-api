@@ -8,10 +8,17 @@
   "preview_urls": false,
   "observability": { "enabled": false },
   "vars": {
+    "LOGIN_APPLE_TEAM": "QY9V655F78",
+    "LOGIN_APPLE_KEY_ID": "MP5664XRTF",
     "AGNES_DAILY_LIMIT": "100",
     "FREE_REVIEWS_PER_DAY": "3",
     "FREE_TOKENS_PER_DAY": "1600",
   },
+  "d1_databases": [{
+    "binding": "ACCOUNTS",
+    "database_name": "antinex-accounts",
+    "database_id": "61c29d06-54a9-4222-969a-3fd8933e14d6"
+  }],
   "ratelimits": [
     {
       "name": "PER_CLIENT",

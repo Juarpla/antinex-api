@@ -1,3 +1,30 @@
+# Cuentas opcionales de Antinex
+
+El Worker sirve cuentas y segundas opiniones por rutas separadas. El uso local como invitado no genera un perfil. La cuenta tampoco concede acceso a Agnes. Se conservan los límites por instalación y el presupuesto global.
+
+## Configuración
+
+- El binding D1 `ACCOUNTS` apunta a `antinex-accounts`. En otra cuenta de Cloudflare crear una base propia y sustituir el identificador en `wrangler.jsonc`. Aplicar `npx wrangler d1 migrations apply antinex-accounts --local` y, para el despliegue autorizado, `npx wrangler d1 migrations apply antinex-accounts --remote`. Las migraciones se versionan en `migrations/`.
+- Google usa un cliente OAuth de aplicación web y el retorno `https://antinex-api.juarpla.workers.dev/v1/account/callback/google`. Configurar `LOGIN_GOOGLE_ID` y `LOGIN_GOOGLE_SECRET` con `wrangler secret put`. Mantener el acceso de prueba hasta aprobar la publicación.
+- Apple usa el App ID principal `com.antinex`, el Services ID `com.antinex.login` y el retorno `https://antinex-api.juarpla.workers.dev/v1/account/callback/apple`. Los identificadores de equipo y clave están en `LOGIN_APPLE_TEAM` y `LOGIN_APPLE_KEY_ID`. Configurar `LOGIN_APPLE_PRIVATE_KEY` con la clave PEM P-256 de Sign in with Apple mediante la entrada estándar de Wrangler. Conservar el respaldo fuera de los repositorios. Estas variables son independientes de App Attest.
+- Un cambio de dominio requiere actualizar las dos configuraciones externas, el origen en `src/login-provider.ts` y ambos clientes nativos. No registrar cuerpos, URLs de retorno ni cabeceras de autorización. Los secretos, registros de acceso y datos de prueba reales deben quedar fuera de Git.
+
+## Ciclo de sesión
+
+Las rutas de aplicación son POST JSON en `/v1/account/` sobre HTTPS. Las operaciones autenticadas requieren la sesión de Antinex en la cabecera Authorization con esquema Bearer.
+
+| Ruta | Operación |
+| --- | --- |
+| `start` | Acepta un único campo `provider` con `google` o `apple`. Devuelve URL y prueba efímera para el proceso nativo. |
+| `callback/google` y `callback/apple` | GET de Google o POST de formulario de Apple. Comprueban el estado y el proveedor. Devuelven un ticket opaco por el esquema móvil. |
+| `finish` | Requiere `ticket` y `proof`. Consume el intento atómicamente y valida el token del proveedor antes de crear una sesión. |
+| `me` y `logout` | Consultan el perfil y revocan la sesión actual, respectivamente. Aceptan un objeto vacío y requieren sesión. |
+| `delete-start` y `delete-finish` | Repiten el protocolo con una sesión válida. Se comprueba la misma identidad y se solicita la revocación al proveedor antes de borrar el perfil y sus sesiones. |
+
+D1 guarda el proveedor, su identificador de usuario, el correo verificado si está disponible, el ID interno y la fecha de creación. La identidad es única por proveedor y sujeto. No se vinculan perfiles por correo. Las sesiones se guardan como hashes y duran 30 días. Los intentos duran 10 minutos y el código cifrado de retorno, 90 segundos. Los vencimientos se aplican en cada uso y el siguiente inicio limpia filas vencidas. D1 no almacena tokens de acceso o actualización del proveedor. No se guardan casos, archivos ni claves de bóveda en estas tablas.
+
+`npm test` ejecuta pruebas locales con SQLite en memoria y claves de prueba. Incluyen las migraciones, la separación entre proveedores, las firmas y sus campos obligatorios, los intentos vencidos y repetidos, las cancelaciones, la revocación y la eliminación con reautenticación. Para validar el servicio completo se necesita completar el consentimiento con cuentas de prueba de ambos proveedores.
+
 # Segunda opinión de Antinex · H7
 
 La app lleva únicamente el dominio público del servicio. En un caso, el usuario puede revisar tres etiquetas y confirmar un envío. El servidor construye la consulta a [Agnes 3.0 Flash](https://www.agnes-ai.com/en/docs/agnes-30-flash) y devuelve dos códigos. El móvil los traduce localmente. La opinión es orientativa, no comprueba el original ni reemplaza el hallazgo local.

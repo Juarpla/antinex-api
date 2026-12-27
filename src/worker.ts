@@ -1,3 +1,4 @@
+import { accountRoute, type AccountEnv } from "./accounts.ts";
 import { identity, objectName, enabled } from "./attestation.ts";
 import type { MobileEnv } from "./install.ts";
 export { InstallReview } from "./install.ts";
@@ -5,7 +6,7 @@ import { agnes, ProviderLimited } from "./case-review/agnes.ts";
 import { readBody, TooLarge } from "./case-review/body.ts";
 import { parseSummary } from "./case-review/contract.ts";
 
-interface Env extends MobileEnv {
+interface Env extends MobileEnv, AccountEnv {
   AGNES_API_KEY?: string;
   REVIEW_TOKEN_SHA256?: string;
   AGNES_DAILY_LIMIT: string;
@@ -43,6 +44,8 @@ export default {
         !["localhost", "127.0.0.1"].includes(url.hostname)
       )
         return reply(400);
+      if (url.pathname.startsWith("/v1/account/"))
+        return await accountRoute(req, env);
       const challenge = url.pathname === "/v1/review-challenge";
       if (url.search || (!challenge && url.pathname !== "/v1/case-review"))
         return reply(404);
