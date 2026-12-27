@@ -1,3 +1,4 @@
+import { ProviderLimited } from "./agnes.ts";
 import { createServer } from "node:http";
 import { parseSummary } from "./contract.ts";
 import {
@@ -76,7 +77,8 @@ export function service(
         if (abort.signal.aborted) return reply(504);
         if (!review) return reply(502);
         return reply(200, review);
-      } catch {
+      } catch (error) {
+        if (error instanceof ProviderLimited) return reply(429);
         // Never serialize exceptions, prompts, network headers or provider output.
         reply(abort.signal.aborted ? 504 : 502);
       } finally {

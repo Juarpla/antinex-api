@@ -1,17 +1,15 @@
-import { agnes } from "./case-review/agnes.ts";
+import { identity, objectName, enabled } from "./attestation.ts";
+import type { MobileEnv } from "./install.ts";
+export { InstallReview } from "./install.ts";
+import { agnes, ProviderLimited } from "./case-review/agnes.ts";
 import { readBody, TooLarge } from "./case-review/body.ts";
 import { parseSummary } from "./case-review/contract.ts";
 
-interface Env {
+interface Env extends MobileEnv {
   AGNES_API_KEY?: string;
   REVIEW_TOKEN_SHA256?: string;
   AGNES_DAILY_LIMIT: string;
   PER_CLIENT: { limit(input: { key: string }): Promise<{ success: boolean }> };
-  BUDGET: {
-    getByName(name: string): {
-      fetch(url: string, init: RequestInit): Promise<Response>;
-    };
-  };
 }
 function reply(status: number, value: object = {}) {
   return Response.json(value, {
@@ -30,7 +28,10 @@ async function authorized(request: Request, expected: string) {
   if (!match) return false;
   const bytes = new TextEncoder().encode(match[1]);
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  return Array.from(hash, (n) => n.toString(16).padStart(2, "0")).join("") === expected;
+  return (
+    Array.from(hash, (n) => n.toString(16).padStart(2, "0")).join("") ===
+    expected
+  );
 }
 
 export default {
@@ -42,7 +43,9 @@ export default {
         !["localhost", "127.0.0.1"].includes(url.hostname)
       )
         return reply(400);
-      if (url.search || url.pathname !== "/v1/case-review") return reply(404);
+      const challenge = url.pathname === "/v1/review-challenge";
+      if (url.search || (!challenge && url.pathname !== "/v1/case-review"))
+        return reply(404);
       if (req.method !== "POST") return reply(405);
       if (
         !/^application\/json(?:;\s*charset=utf-8)?$/i.test(
@@ -52,15 +55,48 @@ export default {
       )
         return reply(415);
       if (Number(req.headers.get("content-length")) > 256) return reply(413);
-      if (!req.body) return reply(400);
+      if (!req.body && !challenge) return reply(400);
       let raw;
       try {
-        raw = await readBody(req.body, 256);
+        raw = req.body ? await readBody(req.body, 256) : "";
       } catch (e) {
         return reply(e instanceof TooLarge ? 413 : 400);
       }
       const summary = parseSummary(raw);
-      if (!summary) return reply(400);
+      if (challenge ? raw !== "" : !summary) return reply(400);
+      if (challenge || req.headers.has("X-Antinex-Platform")) {
+        const who = identity(req.headers);
+        if (!who || req.headers.has("Authorization")) return reply(401);
+        if (!enabled(env, who.platform) || !env.AGNES_API_KEY?.trim())
+          return reply(503);
+        const ip = req.headers.get("CF-Connecting-IP");
+        if (!ip) return reply(503);
+        const proof = req.headers.get("X-Antinex-Proof") ?? "";
+        const nonce = req.headers.get("X-Antinex-Nonce") ?? "";
+        if (
+          !challenge &&
+          (!proof || proof.length > 16384 || nonce.length !== 43)
+        )
+          return reply(401);
+        if (
+          !(
+            await env.PER_CLIENT.limit({
+              key: (challenge ? "challenge:" : "review:") + ip,
+            })
+          ).success
+        )
+          return reply(429);
+        const headers = {
+          "X-Antinex-Platform": who.platform,
+          "X-Antinex-Installation": who.id,
+          "X-Antinex-Proof": proof,
+          "X-Antinex-Nonce": nonce,
+        };
+        return await env.INSTALLATIONS.getByName(objectName(who)).fetch(
+          "https://install.internal/" + (challenge ? "challenge" : "review"),
+          { method: "POST", headers, body: raw },
+        );
+      }
       const expected = env.REVIEW_TOKEN_SHA256;
       if (!expected || !/^[a-f0-9]{64}$/.test(expected)) return reply(503);
       if (!(await authorized(req, expected))) return reply(401);
@@ -82,7 +118,13 @@ export default {
   },
 };
 
-type Quota = { day: number; total: number; minute: number; count: number };
+type Quota = {
+  retryAt?: number;
+  day: number;
+  total: number;
+  minute: number;
+  count: number;
+};
 type Store = {
   get(key: string): Promise<Quota | undefined>;
   put(key: string, value: Quota): Promise<void>;
@@ -112,13 +154,16 @@ export class AgnesBudget {
     if (this.active >= 4) return reply(429);
     this.active++;
     try {
+      let daily = false;
       const allowed = await this.state.storage.transaction(async (tx) => {
         const old = await tx.get("usage");
         const minute = Math.floor(Date.now() / 60000);
         const day = Math.floor(minute / 1440);
         const count = old?.minute === minute ? old.count : 0;
         const total = old?.day === day ? old.total : 0;
-        if (total >= cap || count >= 60) return false;
+        daily = total >= cap;
+        if (daily || count >= 60 || (old?.retryAt ?? 0) > Date.now())
+          return false;
         await tx.put("usage", {
           day,
           minute,
@@ -127,22 +172,51 @@ export class AgnesBudget {
         });
         return true;
       });
-      if (!allowed) return reply(429);
+      if (!allowed) {
+        const limited = reply(429);
+        if (daily) limited.headers.set("X-Antinex-Limit", "daily");
+        return limited;
+      }
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
+      let tokens = 0;
+      const metered = (status: number, value: object = {}) => {
+        const response = reply(status, value);
+        if (tokens && req.headers.get("X-Antinex-Meter") === "1")
+          response.headers.set("X-Usage-Tokens", String(tokens));
+        return response;
+      };
       try {
-        const review = agnes(key, (url, init) => {
-          const headers = new Headers(init?.headers);
-          headers.set("CF-Connecting-IP", "0.0.0.0");
-          headers.set("X-Real-IP", "0.0.0.0");
-          // This compatibility date supports manual redirects. The adapter
-          // rejects every non-200 response without following the Location.
-          return fetch(url, { ...init, headers, redirect: "manual" });
-        });
+        const review = agnes(
+          key,
+          (url, init) => {
+            const headers = new Headers(init?.headers);
+            headers.set("CF-Connecting-IP", "0.0.0.0");
+            headers.set("X-Real-IP", "0.0.0.0");
+            // This compatibility date supports manual redirects. The adapter
+            // rejects every non-200 response without following the Location.
+            return fetch(url, { ...init, headers, redirect: "manual" });
+          },
+          (n) => {
+            tokens = n;
+          },
+        );
         const answer = await review(summary, controller.signal);
-        return controller.signal.aborted ? reply(504) : reply(200, answer);
-      } catch {
-        return reply(controller.signal.aborted ? 504 : 502);
+        return controller.signal.aborted ? metered(504) : metered(200, answer);
+      } catch (error) {
+        if (error instanceof ProviderLimited) {
+          await this.state.storage.transaction(async (tx) => {
+            const current = await tx.get("usage");
+            if (current)
+              await tx.put("usage", {
+                ...current,
+                retryAt: Math.max(current.retryAt ?? 0, error.retryAt),
+              });
+            return true;
+          });
+          return reply(429);
+        }
+        return metered(controller.signal.aborted ? 504 : 502);
       } finally {
         clearTimeout(timer);
       }

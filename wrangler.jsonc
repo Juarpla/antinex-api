@@ -3,10 +3,15 @@
   "name": "antinex-api",
   "main": "src/worker.ts",
   "compatibility_date": "2026-06-01",
+  "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "preview_urls": false,
   "observability": { "enabled": false },
-  "vars": { "AGNES_DAILY_LIMIT": "100" },
+  "vars": {
+    "AGNES_DAILY_LIMIT": "100",
+    "FREE_REVIEWS_PER_DAY": "3",
+    "FREE_TOKENS_PER_DAY": "1600",
+  },
   "ratelimits": [
     {
       "name": "PER_CLIENT",
@@ -15,7 +20,13 @@
     },
   ],
   "durable_objects": {
-    "bindings": [{ "name": "BUDGET", "class_name": "AgnesBudget" }],
+    "bindings": [
+      { "name": "INSTALLATIONS", "class_name": "InstallReview" },
+      { "name": "BUDGET", "class_name": "AgnesBudget" },
+    ],
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AgnesBudget"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["AgnesBudget"] },
+    { "tag": "v2", "new_sqlite_classes": ["InstallReview"] },
+  ],
 }

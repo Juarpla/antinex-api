@@ -61,6 +61,9 @@ test("Worker sends only canonical data to the global quota and enforces per-clie
     AGNES_API_KEY: "qa",
     REVIEW_TOKEN_SHA256: digest,
     AGNES_DAILY_LIMIT: "2",
+    FREE_TOKENS_PER_DAY: "1600",
+    FREE_REVIEWS_PER_DAY: "3",
+    INSTALLATIONS: {} as Env["INSTALLATIONS"],
     PER_CLIENT: {
       async limit() {
         return { success: ++count === 1 };
@@ -131,8 +134,8 @@ test("durable quota reserves failures too, across instances, without storing cas
     assessment: "caution",
     action: "sender",
   });
-  provider.mock.mockImplementationOnce(
-    async () => Response.redirect("https://example.invalid/blocked", 307),
+  provider.mock.mockImplementationOnce(async () =>
+    Response.redirect("https://example.invalid/blocked", 307),
   );
   assert.equal((await run()).status, 502);
   assert.equal((await run()).status, 429);
